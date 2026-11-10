@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://drapala.com.br/sitemap.xml
