@@ -12,12 +12,24 @@ phrase="${1:?pass a phrase from the new copy, e.g. the hero title}"
 push="${2:-}"
 
 # The page splits text across <span> tags and HTML entities, so a plain grep misses it.
+# Text that is not in the first render (carousel slides, closed FAQ answers) lives only in the
+# page's .mjs modules, so look there too.
 has_phrase() {
   python3 -c '
-import html, re, sys
-s = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", open(sys.argv[1]).read(), flags=re.S)
-text = " ".join(html.unescape(re.sub(r"<[^>]+>", "", s)).split())
-sys.exit(0 if " ".join(sys.argv[2].split()) in text else 1)' "$1" "$2"
+import html, re, sys, urllib.request
+raw = open(sys.argv[1]).read()
+want = " ".join(sys.argv[2].split())
+s = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw, flags=re.S)
+if want in " ".join(html.unescape(re.sub(r"<[^>]+>", "", s)).split()):
+    sys.exit(0)
+for url in sorted(set(re.findall(r"https://framerusercontent\.com/sites/[^\"]+\.mjs", raw))):
+    try:
+        js = urllib.request.urlopen(url, timeout=30).read().decode("utf-8", "replace")
+    except OSError:
+        continue
+    if want in " ".join(js.split()):
+        sys.exit(0)
+sys.exit(1)' "$1" "$2"
 }
 
 cd "$(dirname "$0")/.."
@@ -46,11 +58,13 @@ git add site/index.html scripts/sync-from-framer.sh
 git commit -q -m "Update the home page from the published Framer site"
 git push -q origin main
 
+# The live check compares bytes with the committed file. A phrase check passes too early when
+# the phrase was already on the old page.
 echo "Waiting for $LIVE_URL to serve the new page..."
 for _ in $(seq 1 40); do
   curl -fsSL "$LIVE_URL/?nocache=$RANDOM" -o "$tmp.live" || true
-  if has_phrase "$tmp.live" "$phrase"; then
-    echo "Live: $LIVE_URL has the new copy."
+  if cmp -s "$tmp.live" site/index.html; then
+    echo "Live: $LIVE_URL serves the committed page."
     exit 0
   fi
   sleep 15
